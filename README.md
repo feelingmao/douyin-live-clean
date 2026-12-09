@@ -1,2 +1,78 @@
-# douyin-live-clean
-抖音网页版直播净化 · Tampermonkey 脚本：只留直播画面 + 弹幕 + 播放器控制条 + 右侧评论区
+# 抖音直播净化 · 极简版
+
+一个 Tampermonkey / 篡改猴 用户脚本，把抖音网页版直播间收拾干净：**只留「直播画面 + 弹幕 + 播放器自带的控制条 + 右侧评论区」**。
+
+适用于任意抖音直播间，不是针对某个房间写死的。
+
+## 效果
+
+- 直播画面铺满左侧整列，不裁切（`object-fit: contain`）
+- 顶部标题栏（主播名、关注、人气榜）整条移除
+- 在线观众面板移除，评论区自动撑满右栏
+- 底部那条 88px 的礼物运营栏整条移除 —— 它原本浮在画面上，正好压住播放器自带的**画质 / 全屏 / 音量**按钮，去掉后这些按钮恢复正常
+- 礼物特效层、礼物展馆角标、赠送 / 充值 / 更多礼物按钮全部隐藏
+- 画面左上角的「福袋」挂件和它的倒计时移除
+- 画面右下角「做任务得奖励」宝箱挂件移除
+- 评论区里带红色「管」字角标（管理员）的评论整条隐藏
+- 评论区可以用右侧小箭头 `›` / `‹` 向右收起、再展开；收起后画面自动吃满整宽
+
+## 三个开关（页面右上角 ⚙）
+
+| 开关 | 默认状态 |
+| --- | --- |
+| 送礼信息 | 关（不过滤） |
+| 福袋口令 | 关（不过滤） |
+| 屏蔽礼物特效 | 开 |
+
+配置存在 `localStorage`（键名 `dyCleanCfg1`），按「浏览器 + 域名」保存，下次进直播间保持。把开关打开时，之前被隐藏的评论会自动放回来。
+
+## 快捷键
+
+`Ctrl + Alt + G`：一键停用 / 恢复整份脚本的样式（调试或临时看原版用）。
+
+## 安装
+
+1. 先装 [Tampermonkey](https://www.tampermonkey.net/)（Chrome / Edge / 夸克等 Chromium 内核浏览器均可）
+2. 点开安装链接：
+   ```
+   https://raw.githubusercontent.com/feelingmao/douyin-live-clean/main/dist/douyin-live-clean.user.js
+   ```
+3. 在「安装用户脚本」页点**安装**，然后打开任意抖音直播间刷新即可
+
+## 兼容性
+
+- 需要 Chromium 105 及以上（用到 CSS `:has()`）；实测夸克、Chrome、Edge 正常
+- 只改样式与 DOM，**不发任何网络请求、不读登录态、不碰账号数据**
+- `@match` 覆盖：`live.douyin.com/*`、`www.douyin.com/follow/live/*`、`www.douyin.com/live/*`
+
+## 结构
+
+```
+dist/douyin-live-clean.user.js   # 唯一产物，直接装这个
+CHANGELOG.md                     # 更新日志
+LICENSE                          # MIT
+```
+
+## 原理速记（抖音改版时照这个补锚点）
+
+| 要处理的东西 | 锚点 |
+| --- | --- |
+| 顶部标题栏 | `#room_info_bar` |
+| 在线观众 | `[data-e2e="live-room-audience"]` |
+| 礼物运营栏（88px） | `[class*="OperatingBarPluginContainer"]` |
+| 福袋挂件 | `.ShortTouchContainer` 里含 `.redpacket` |
+| 礼物特效 / 托盘 | `[class*="GiftEffectPlugin"]`、`[class*="GiftTrayPlugin"]` |
+| 评论区 / 单条评论 | `.webcast-chatroom`、`.webcast-chatroom___item` |
+| 做任务宝箱 | 按文字「做任务 / 宝箱 / 去完成」向上找 ≤4 层容器 |
+
+关键点：**别去动包着 `video` 的那几层祖先的定位**，否则整页排版会崩；需要动的是运营栏那一层。
+
+## 已知限制
+
+- 抖音前端一改版、换了选择器就会失效，需要按上表补锚点
+- 管理员「管」角标如果改成图片渲染且没有 alt / class 线索，会漏判
+- 收起评论区后视频两侧会留黑边——`contain` 保画面的必然结果
+
+## License
+
+MIT。仅供个人美化使用，请遵守抖音用户协议。
