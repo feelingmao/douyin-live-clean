@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         抖音直播净化·极简版
 // @namespace    https://github.com/feelingmao/douyin-live-clean
-// @version      1.3.0
-// @description  直播画面完整铺满左侧，右侧只留评论区并可用小箭头向右收起；隐藏顶部标题栏、在线观众、礼物飘屏/送礼弹窗、礼物特效、左上角福袋挂件、右下角做任务入口，以及底部那条88px运营栏（它会盖住播放器自己的画质/全屏按钮）。右上角齿轮可切开关：送礼信息、福袋口令、屏蔽礼物特效、显示弹幕、隐藏评论区。
+// @version      1.4.1
+// @description  直播画面完整铺满左侧，右侧只留评论区并可用小箭头向右收起；隐藏顶部标题栏、在线观众、礼物飘屏/送礼弹窗、礼物特效、左上角福袋挂件、右下角做任务入口、输入框上方的轮播提示，以及底部那条88px运营栏（它会盖住播放器自己的画质/全屏按钮）。右上角齿轮可切开关：送礼信息、福袋口令、屏蔽礼物特效、显示弹幕、隐藏评论区；齿轮里还能自定义屏蔽词，评论区和弹幕一起过滤。
 // @author       feelingmao
 // @license      MIT
 // @homepageURL  https://github.com/feelingmao/douyin-live-clean
@@ -24,16 +24,41 @@
   var ENABLED = true;
 
   // ---------- 配置 ----------
-  var CFG_KEY = 'dyCleanCfg4';
-  var CFG = { gift: true, fudai: false, effect: true, danmaku: true, noChat: false };
+  var CFG_KEY = 'dyCleanCfg5';
+  var CFG = { gift: true, fudai: false, effect: true, danmaku: true, noChat: false, words: [] };
   try {
     var raw = localStorage.getItem(CFG_KEY);
     if (raw) {
       var o = JSON.parse(raw);
-      for (var k in CFG) if (typeof o[k] === 'boolean') CFG[k] = o[k];
+      for (var k in CFG) {
+        if (k === 'words') continue;
+        if (typeof o[k] === 'boolean') CFG[k] = o[k];
+      }
+      if (Array.isArray(o.words)) {
+        CFG.words = o.words.filter(function (w) { return typeof w === 'string' && w.trim(); });
+      }
     }
   } catch (e) {}
   function saveCfg() { try { localStorage.setItem(CFG_KEY, JSON.stringify(CFG)); } catch (e) {} }
+
+  // 自定义屏蔽词：评论区按整条消息文本匹配，弹幕在绘制入口按文字匹配，共用同一份词表
+  var WORDS = [];
+  function refreshWords() {
+    WORDS = [];
+    for (var i = 0; i < CFG.words.length; i++) {
+      var w = (CFG.words[i] || '').trim().toLowerCase();
+      if (w) WORDS.push(w);
+    }
+  }
+  function hitWord(text) {
+    if (!WORDS.length || !text) return false;
+    var t = String(text).toLowerCase();
+    for (var i = 0; i < WORDS.length; i++) {
+      if (t.indexOf(WORDS[i]) !== -1) return true;
+    }
+    return false;
+  }
+  refreshWords();
 
   // 送礼 / 灯牌 / 粉丝团 / 点赞这类文案的统一判定：DOM 消息与 canvas 弹幕共用
   var GIFT_RE = /(送出了|送出|赠送|豪礼|打赏|粉丝团灯牌|点亮粉丝团|加入粉丝团|点亮了|为主播点赞了|抢到了福袋)/;
@@ -51,7 +76,10 @@
       var orig = proto[fn];
       proto[fn] = function (text) {
         try {
-          if (CFG.gift && typeof text === 'string' && GIFT_RE.test(text)) return;
+          if (typeof text === 'string') {
+            if (hitWord(text)) return;
+            if (CFG.gift && GIFT_RE.test(text)) return;
+          }
         } catch (e) {}
         return orig.apply(this, arguments);
       };
@@ -153,6 +181,27 @@
     }
     if (target && !target.querySelector('.webcast-chatroom')) {
       target.style.setProperty('display', 'none', 'important');
+    }
+  }
+
+  // 输入框上方那条轮播提示：一个只有 30 多像素高、同样叫 webcast-chatroom___list 的横条
+  //（里面轮播「某某 来了」这类消息），主列表是几百像素高，按高度就能分开
+  function hideChatTicker() {
+    var chat = document.querySelector('.webcast-chatroom');
+    if (!chat) return;
+    var lists = chat.querySelectorAll('div.webcast-chatroom___list');
+    for (var i = 0; i < lists.length; i++) {
+      var el = lists[i];
+      var h = el.getBoundingClientRect().height;
+      if (h <= 0 || h > 48) continue;
+      el.style.setProperty('display', 'none', 'important');
+    }
+    var msgs = chat.querySelectorAll('.webcast-chatroom___bottom-message');
+    for (var j = 0; j < msgs.length; j++) {
+      var wrap = msgs[j].parentElement;
+      if (wrap && wrap.getBoundingClientRect().height <= 48) {
+        wrap.style.setProperty('display', 'none', 'important');
+      }
     }
   }
 
@@ -375,7 +424,10 @@
   }
   function restoreAll() {
     var hit = document.querySelectorAll('[' + WHAT + ']');
-    for (var i = 0; i < hit.length; i++) hit[i].style.removeProperty('display');
+    for (var i = 0; i < hit.length; i++) {
+      hit[i].style.removeProperty('display');
+      hit[i].removeAttribute(WHAT);
+    }
   }
 
   function purge(root) {
@@ -386,6 +438,7 @@
       if (!isChatItem(it)) continue;
       if (isSysItem(it)) { markHide(it, 'sys'); continue; }
       if (isAdminItem(it)) { markHide(it, 'admin'); continue; }
+      if (hitWord(textOf(it))) { markHide(it, 'word'); continue; }
       if (CFG.gift && isGiftItem(it)) { markHide(it, 'gift'); continue; }
       if (CFG.fudai && isFudaiItem(it)) markHide(it, 'fudai');
     }
@@ -405,15 +458,16 @@
 
     var box = document.createElement('div');
     box.id = 'dy-clean-panel';
-    box.style.cssText = 'position:fixed;right:6px;top:34px;width:150px;z-index:2147483002;display:none;' +
+    box.style.cssText = 'position:fixed;right:6px;top:34px;width:212px;z-index:2147483002;display:none;' +
       'background:rgba(18,18,18,.92);color:#eee;font:12px/1.9 -apple-system,"Microsoft YaHei",sans-serif;' +
       'padding:8px 10px;border-radius:8px;box-shadow:0 2px 12px rgba(0,0,0,.45);user-select:none';
+    box.addEventListener('click', function (e) { e.stopPropagation(); });
 
     var rows = [
-      { key: 'gift', label: '送礼信息' },
-      { key: 'fudai', label: '福袋口令' },
+      { key: 'gift', label: '屏蔽送礼信息' },
+      { key: 'fudai', label: '屏蔽福袋口令' },
       { key: 'effect', label: '屏蔽礼物特效' },
-      { key: 'danmaku', label: '显示弹幕' },
+      { key: 'danmaku', label: '保留弹幕' },
       { key: 'noChat', label: '隐藏评论区' }
     ];
     rows.forEach(function (r) {
@@ -436,6 +490,37 @@
       box.appendChild(lab);
     });
 
+    // 自定义屏蔽词：换行 / 逗号 / 顿号 / 空格分隔，改动 300ms 后生效
+    var wrap = document.createElement('div');
+    wrap.style.cssText = 'margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.12)';
+    var tip = document.createElement('div');
+    tip.textContent = '屏蔽词（逗号或换行分隔）';
+    tip.style.cssText = 'font-size:11px;opacity:.7;margin-bottom:4px';
+    var ta = document.createElement('textarea');
+    ta.value = CFG.words.join('\n');
+    ta.placeholder = '每行一个，也可用逗号';
+    ta.spellcheck = false;
+    ta.style.cssText = 'width:100%;height:64px;box-sizing:border-box;resize:vertical;background:rgba(255,255,255,.08);' +
+      'color:#eee;border:1px solid rgba(255,255,255,.16);border-radius:4px;font:11px/1.5 inherit;padding:3px 5px;' +
+      'user-select:text;outline:none;display:block';
+    var wtimer = null;
+    ta.addEventListener('input', function () {
+      if (wtimer) clearTimeout(wtimer);
+      wtimer = setTimeout(function () {
+        wtimer = null;
+        CFG.words = ta.value.split(/[\n,，、;；\s]+/)
+          .map(function (v) { return v.trim(); })
+          .filter(function (v) { return v.length > 0; });
+        saveCfg();
+        refreshWords();
+        restoreAll();
+        purge(document);
+      }, 300);
+    });
+    wrap.appendChild(tip);
+    wrap.appendChild(ta);
+    box.appendChild(wrap);
+
     gear.addEventListener('click', function (e) {
       e.stopPropagation();
       box.style.display = box.style.display === 'none' ? 'block' : 'none';
@@ -453,6 +538,7 @@
     hideLuckyBag();
     hideAudience();
     hideBarStrip();
+    hideChatTicker();
     expandChat();
     makeToggle();
     placeToggle();
@@ -513,6 +599,7 @@
     if (!ENABLED || document.hidden) return;
     hideBarStrip();
     hideLuckyBag();
+    hideChatTicker();
     purge(document);
     applyDanmaku();
     hideGiftDom();
