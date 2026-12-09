@@ -11,7 +11,8 @@
 - 在线观众面板移除，评论区自动撑满右栏
 - 底部那条 88px 的礼物运营栏整条移除 —— 它原本浮在画面上，正好压住播放器自带的**画质 / 全屏 / 音量**按钮，去掉后这些按钮恢复正常
 - 礼物特效层、礼物展馆角标、赠送 / 充值 / 更多礼物按钮全部隐藏
-- 礼物飘屏（`#GiftTrayLayout`）和**弹幕里的礼物消息**（「某某 送出 粉丝团灯牌 ×1」）一起过滤，普通弹幕不受影响
+- **左下角漂浮的送礼弹窗**（`#GiftTrayLayout`，从左边滑进来那条「某某 送出 粉丝团灯牌 ×1」）连带礼物特效、礼物菜单整层摘掉
+- **弹幕里的礼物消息**同样过滤（弹幕是 canvas 画的，从 `fillText` 绘制入口拦），普通弹幕不受影响
 - 画面左上角的「福袋」挂件和它的倒计时移除
 - 画面右下角「做任务得奖励」宝箱挂件移除
 - 评论区里带红色「管」字角标（管理员）的评论整条隐藏
@@ -21,13 +22,13 @@
 
 | 开关 | 默认状态 | 说明 |
 | --- | --- | --- |
-| 送礼信息 | 开 | 同时控制礼物飘屏 + 评论区送礼消息 + 弹幕里的送礼文案 |
+| 送礼信息 | 开 | 控制评论区送礼消息 + 弹幕里的送礼文案（礼物弹窗本身不管开关，永远隐藏） |
 | 福袋口令 | 关 | 过滤「福袋口令 / 口令是 …」这类弹幕口令 |
 | 屏蔽礼物特效 | 开 | 隐藏 `#GiftEffectLayout`、礼物面板与特效动画 |
 | 显示弹幕 | 开 | 弹幕是整块 canvas，只能整层开 / 关 |
 | 隐藏评论区 | 关 | 连右栏一起收掉；平时用箭头收起就够了 |
 
-配置存在 `localStorage`（键名 `dyCleanCfg3`），按「浏览器 + 域名」保存，下次进直播间保持。把开关打开时，之前被隐藏的评论会自动放回来。
+配置存在 `localStorage`（键名 `dyCleanCfg4`），按「浏览器 + 域名」保存，下次进直播间保持。把开关打开时，之前被隐藏的评论会自动放回来。
 
 ## 快捷键
 
@@ -64,7 +65,8 @@ LICENSE                          # MIT
 | 在线观众 | `[data-e2e="live-room-audience"]` |
 | 礼物运营栏（88px） | `[class*="OperatingBarPluginContainer"]` |
 | 福袋挂件 | `.ShortTouchContainer` 里含 `.redpacket` |
-| 礼物特效 / 托盘 | `#GiftEffectLayout`、`#GiftTrayLayout`、`#GiftMenuLayout`、`[class*="GiftEffectPlugin"]` |
+| 送礼弹窗 / 礼物特效 / 礼物菜单 | `#GiftTrayLayout`、`#GiftEffectLayout`、`#GiftMenuLayout`（固定 id，比类名稳） |
+| 礼物特效插件 | `[class*="GiftEffectPlugin"]`、`[class*="GiftTrayPlugin"]` |
 | 弹幕层 | `#DanmakuLayout` → `div[class*="CanvasDanmakuPlugin"]` → `canvas`（内容在 canvas 里，DOM 无文字） |
 | 评论区 / 单条评论 | `.webcast-chatroom`、`.webcast-chatroom___item` |
 | 做任务宝箱 | 按文字「做任务 / 宝箱 / 去完成」向上找 ≤4 层容器 |
@@ -77,6 +79,7 @@ LICENSE                          # MIT
 - 管理员「管」角标如果改成图片渲染且没有 alt / class 线索，会漏判；**弹幕里的管理员发言同样过滤不了**——弹幕是 canvas 画出来的，只能按文案拦礼物类内容，认不出谁是管理员
 - 用 `fillText` 钩子过滤弹幕，如果以后弹幕改成 WebGL / 图片绘制会失效
 - 收起评论区后视频两侧会留黑边——`contain` 保画面的必然结果
+- 主播自己挂的商品 / 书单卡（例如画面左下角「今日签约好书…」）属于直播间挂载内容，不是播放器覆盖层，脚本不碰
 
 ## License
 

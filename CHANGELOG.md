@@ -1,5 +1,14 @@
 # 更新日志
 
+## 1.3.0 — 2026-12-09
+
+- **左下角送礼弹窗**：定位到它是播放器的 `#GiftTrayLayout` 层（从左侧滑入、贴左下角），和 `#GiftEffectLayout`、`#GiftMenuLayout` 一起按固定 id 整层摘掉，不再依赖「送礼信息」开关
+- 修掉 1.2.x 的一个真 bug：`#GiftTrayLayout` 的隐藏样式没真正注入（样式标签缺失），所以弹窗一直还在——现在隐藏规则并入主样式表，注入即生效
+- 代码整体重排：送礼判定统一成一条 `GIFT_RE`（评论区 / canvas 弹幕 / DOM 兜底共用），去掉重复正则与重复函数；`toggleStyle()` 统一管理三张样式表
+- 性能：MutationObserver 触发的重排合并到一帧（`requestAnimationFrame` 去抖）；兜底轮询 2s → 3s，且页面不可见（`document.hidden`）时跳过
+- 配置键升级 `dyCleanCfg4`，五个开关默认值重新落定为：送礼信息开、福袋口令关、屏蔽礼物特效开、显示弹幕开、隐藏评论区关
+- `Ctrl + Alt + G` 现在会把三张样式表一起停用/恢复
+
 ## 1.2.1 — 2026-12-09
 
 - 弹幕里的礼物消息（「某某 送出 粉丝团灯牌 ×1」这类）现在也会被过滤：弹幕是 canvas 逐帧绘制，DOM 里没有文字节点，改为在 `CanvasRenderingContext2D.prototype.fillText / strokeText` 入口拦，命中「送出 / 灯牌 / 粉丝团 / 打赏 / 抢到福袋」等文案就不绘制，普通弹幕照常显示
