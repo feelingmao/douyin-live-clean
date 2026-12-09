@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         抖音直播净化·极简版
 // @namespace    https://github.com/feelingmao/douyin-live-clean
-// @version      1.0.0
-// @description  直播画面完整铺满左侧，右侧只留评论区并可用小箭头向右收起；隐藏顶部标题栏、在线观众、礼物特效、左上角福袋挂件、右下角做任务入口，以及底部那条88px运营栏（它会盖住播放器自己的画质/全屏按钮）。右上角齿轮可切三个开关：送礼信息、福袋口令、屏蔽礼物特效。
+// @version      1.2.1
+// @description  直播画面完整铺满左侧，右侧只留评论区并可用小箭头向右收起；隐藏顶部标题栏、在线观众、礼物飘屏、礼物特效、左上角福袋挂件、右下角做任务入口，以及底部那条88px运营栏（它会盖住播放器自己的画质/全屏按钮）。右上角齿轮可切开关：送礼信息、福袋口令、屏蔽礼物特效、显示弹幕、隐藏评论区。
 // @author       feelingmao
 // @license      MIT
 // @homepageURL  https://github.com/feelingmao/douyin-live-clean
@@ -24,8 +24,8 @@
   var ENABLED = true;
 
   // ---------- 默认配置：干净态 ----------
-  var CFG_KEY = 'dyCleanCfg1';
-  var CFG = { gift: false, fudai: false, effect: true };
+  var CFG_KEY = 'dyCleanCfg3';
+  var CFG = { gift: true, fudai: false, effect: true, danmaku: true, noChat: false };
   try {
     var raw = localStorage.getItem(CFG_KEY);
     if (raw) {
@@ -34,6 +34,27 @@
     }
   } catch (e) {}
   function saveCfg() { try { localStorage.setItem(CFG_KEY, JSON.stringify(CFG)); } catch (e) {} }
+
+  // ---------- 拦截 canvas 弹幕里的礼物消息 ----------
+  // 弹幕是 canvas 逐帧绘制，DOM 里没有文字节点，只能从绘制入口拦：
+  // 命中"送出 / 灯牌 / 粉丝团"这类文案就不画出来，普通弹幕照常显示。
+  var DRAW_GIFT_RE = /(送出|赠送|打赏|点亮粉丝团|点亮了|加入粉丝团|粉丝团灯牌|抢到了福袋|为主播点赞了)/;
+  function hookDanmakuCanvas() {
+    if (window.__dyCleanCanvasHooked) return;
+    window.__dyCleanCanvasHooked = true;
+    var proto = window.CanvasRenderingContext2D && window.CanvasRenderingContext2D.prototype;
+    if (!proto || !proto.fillText) return;
+    ['fillText', 'strokeText'].forEach(function (fn) {
+      var orig = proto[fn];
+      proto[fn] = function (text) {
+        try {
+          if (CFG.gift && typeof text === 'string' && DRAW_GIFT_RE.test(text)) return;
+        } catch (e) {}
+        return orig.apply(this, arguments);
+      };
+    });
+  }
+  hookDanmakuCanvas();
 
   // 只用 id / data-e2e / 语义类名定位，避开哈希类名
   var CSS = [
@@ -77,10 +98,34 @@
   // 礼物特效层：受开关控制，单独一张 style
   var EFFECT_CSS = [
     '[class*="GiftEffectPlugin"]',
-    '[class*="GiftTrayPlugin"]',
     '[class*="GiftPanel"]',
-    '[class*="giftEffect"]'
+    '[class*="giftEffect"]',
+    '#GiftEffectLayout',
+    '#GiftMenuLayout'
   ].map(function (s) { return s + '{display:none !important;}'; }).join('\n');
+
+  // 礼物飘屏（“某某 送出 点亮粉丝团 x1”）：受"送礼信息"开关控制
+  var GIFT_LAYER_ID = 'dy-live-clean-gift';
+  var GIFT_LAYER_CSS = [
+    '#GiftTrayLayout',
+    '[class*="GiftTrayPlugin"]'
+  ].map(function (s) { return s + '{display:none !important;}'; }).join('\n');
+
+  function applyGiftLayer() {
+    var el = document.getElementById(GIFT_LAYER_ID);
+    if (!CFG.gift) {
+      if (el) el.disabled = true;
+      return;
+    }
+    if (!el) {
+      el = document.createElement('style');
+      el.id = GIFT_LAYER_ID;
+      el.textContent = GIFT_LAYER_CSS;
+      (document.head || document.documentElement).appendChild(el);
+    } else {
+      el.disabled = false;
+    }
+  }
 
   function injectStyle() {
     if (!document.getElementById(STYLE_ID)) {
@@ -90,6 +135,7 @@
       (document.head || document.documentElement).appendChild(st);
     }
     applyEffect();
+    applyGiftLayer();
   }
 
   function applyEffect() {
@@ -161,6 +207,49 @@
     }
   }
 
+  // 弹幕 / 礼物特效这些覆盖层不接收鼠标，免得盖住播放器自己的控制条
+  // ---- 弹幕层（canvas 绘制，只能整层开关，无法逐条过滤） ----
+  function applyDanmaku() {
+    var v = document.querySelector('video');
+    if (!v) return;
+    var vr = v.getBoundingClientRect();
+    var cs = document.querySelectorAll('canvas');
+    for (var i = 0; i < cs.length; i++) {
+      var c = cs[i];
+      if (c.getAttribute('data-dy-danmaku') === '1') continue;
+      var r = c.getBoundingClientRect();
+      // 和视频画面等大的那块 canvas 就是弹幕层
+      if (r.width > 100 && Math.abs(r.width - vr.width) < 8 && Math.abs(r.height - vr.height) < 8) {
+        c.setAttribute('data-dy-danmaku', '1');
+      }
+    }
+    var list = document.querySelectorAll('canvas[data-dy-danmaku="1"]');
+    for (var j = 0; j < list.length; j++) {
+      if (CFG.danmaku) list[j].style.removeProperty('display');
+      else list[j].style.setProperty('display', 'none', 'important');
+    }
+  }
+
+  // 兜底：如果礼物消息是 DOM 渲染的（GiftTray 那一层被改版后），把画面里这类小文本块也藏掉
+  function hideGiftDom() {
+    if (!CFG.gift) return;
+    var player = document.querySelector('[class*="LivePlayer_LivingPlayer"]');
+    if (!player) return;
+    var all = player.querySelectorAll('div,span');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el.children.length) continue;
+      var t = (el.textContent || '').replace(/\s+/g, '');
+      if (!t || t.length > 40) continue;
+      if (!DRAW_GIFT_RE.test(t)) continue;
+      var r = el.getBoundingClientRect();
+      if (r.width < 8 || r.height < 6) continue;
+      var box = el;
+      for (var d = 0; d < 3 && box.parentElement && box.parentElement !== player; d++) box = box.parentElement;
+      box.style.setProperty('display', 'none', 'important');
+    }
+  }
+
   // 底部 88px 运营栏：整条从排版里去掉
   function hideBarStrip() {
     var bar = document.querySelector('[class*="OperatingBarPluginContainer"]');
@@ -229,6 +318,19 @@
     TOGGLE.textContent = CHAT_HIDDEN ? '‹' : '›';
   }
 
+  // 可选：整块评论区一起隐掉（齿轮里"隐藏评论区"，默认关）
+  function applyNoChat() {
+    var col = getColumns();
+    if (!col) return;
+    if (CFG.noChat) {
+      col.style.setProperty('display', 'none', 'important');
+      if (TOGGLE) TOGGLE.style.setProperty('display', 'none', 'important');
+    } else {
+      if (!CHAT_HIDDEN) col.style.removeProperty('display');
+      if (TOGGLE) TOGGLE.style.removeProperty('display');
+    }
+  }
+
   // ---- 画面右下角“做任务 / 宝箱”入口 ----
   var TASK_TIMER = null;
   var TASK_TEXT = /^(做任务|做任务赚金币|任务|宝箱|开宝箱|领宝箱|去完成|做任务领奖|赚金币)$/;
@@ -260,8 +362,11 @@
   }
 
   // ---- 聊天区过滤 ----
-  var GIFT_RE = /(送出|赠送|送出了|豪礼|打赏了)/;
+  // 送礼 / 灯牌 / 粉丝团 / 点赞这类系统消息：默认过滤掉
+  var GIFT_RE = /(送出了|送出|赠送|豪礼|打赏|粉丝团灯牌|点亮粉丝团|加入粉丝团|加入粉丝团|点亮了|为主播点赞了|抢到了福袋)/;
   var FUDAI_RE = /(福袋口令|口令[:：]|口令是|输入口令|领取口令|口令红包|福袋已开)/;
+  // 官方公告 / 系统播报（"欢迎来到直播间！抖音严禁未成年人…"那一类）
+  var SYS_RE = /(欢迎来到直播间|抖音严禁未成年人直播|谨防网络诈骗|理性消费，如主播|严禁违法违规、低俗色情)/;
   var WHAT = 'data-dy-hidden';
 
   function isChatItem(el) {
@@ -320,6 +425,13 @@
     return !!txt && txt.length < 120 && FUDAI_RE.test(txt);
   }
 
+  // 官方公告 / 系统播报条
+  function isSysItem(el) {
+    if (!isChatItem(el)) return false;
+    var txt = (el.innerText || '').replace(/\s+/g, '');
+    return !!txt && SYS_RE.test(txt);
+  }
+
   function markHide(el, why) {
     if (el.getAttribute(WHAT) === why) return;
     el.setAttribute(WHAT, why);
@@ -336,13 +448,14 @@
     var items = root.querySelectorAll('.webcast-chatroom___item');
     for (var i = 0; i < items.length; i++) {
       var it = items[i];
+      if (isSysItem(it)) { markHide(it, 'sys'); continue; }
       if (isAdminItem(it)) { markHide(it, 'admin'); continue; }
       if (CFG.gift && isGiftItem(it)) { markHide(it, 'gift'); continue; }
       if (CFG.fudai && isFudaiItem(it)) { markHide(it, 'fudai'); }
     }
   }
 
-  // ---- 右上角齿轮：三个开关 ----
+  // ---- 右上角齿轮：五个开关 ----
   function makePanel() {
     if (document.getElementById('dy-clean-gear')) return;
 
@@ -363,7 +476,9 @@
     var rows = [
       { key: 'gift', label: '送礼信息' },
       { key: 'fudai', label: '福袋口令' },
-      { key: 'effect', label: '屏蔽礼物特效' }
+      { key: 'effect', label: '屏蔽礼物特效' },
+      { key: 'danmaku', label: '显示弹幕' },
+      { key: 'noChat', label: '隐藏评论区' }
     ];
     rows.forEach(function (r) {
       var lab = document.createElement('label');
@@ -377,6 +492,14 @@
         saveCfg();
         if (r.key === 'effect') {
           applyEffect();
+        } else if (r.key === 'danmaku') {
+          applyDanmaku();
+        } else if (r.key === 'noChat') {
+          applyNoChat();
+        } else if (r.key === 'gift') {
+          applyGiftLayer();
+          restoreAll();
+          purge(document);
         } else {
           restoreAll();
           purge(document);
@@ -409,6 +532,10 @@
     makePanel();
     purge(document);
     hideTaskSoon();
+    applyDanmaku();
+    applyGiftLayer();
+    applyNoChat();
+    hideGiftDom();
   }
 
   function observe() {
@@ -452,5 +579,7 @@
     hideBarStrip();
     hideLuckyBag();
     purge(document);
+    applyDanmaku();
+    hideGiftDom();
   }, 2000);
 })();
