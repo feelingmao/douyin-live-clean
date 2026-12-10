@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         抖音直播净化·极简版
 // @namespace    https://github.com/feelingmao/douyin-live-clean
-// @version      1.4.1
+// @version      1.4.9
 // @description  直播画面完整铺满左侧，右侧只留评论区并可用小箭头向右收起；隐藏顶部标题栏、在线观众、礼物飘屏/送礼弹窗、礼物特效、左上角福袋挂件、右下角做任务入口、输入框上方的轮播提示，以及底部那条88px运营栏（它会盖住播放器自己的画质/全屏按钮）。右上角齿轮可切开关：送礼信息、福袋口令、屏蔽礼物特效、显示弹幕、隐藏评论区；齿轮里还能自定义屏蔽词，评论区和弹幕一起过滤。
 // @author       feelingmao
 // @license      MIT
@@ -61,7 +61,7 @@
   refreshWords();
 
   // 送礼 / 灯牌 / 粉丝团 / 点赞这类文案的统一判定：DOM 消息与 canvas 弹幕共用
-  var GIFT_RE = /(送出了|送出|赠送|豪礼|打赏|粉丝团灯牌|点亮粉丝团|加入粉丝团|点亮了|为主播点赞了|抢到了福袋)/;
+  var GIFT_RE = /(送出了|送出|赠送|豪礼|打赏|粉丝团灯牌|点亮粉丝团|加入粉丝团|点亮了|为主播点赞了|抢到了福袋|粉丝团\s*×|×\s*1\s*$)/;
   var FUDAI_RE = /(福袋口令|口令[:：]|口令是|输入口令|领取口令|口令红包|福袋已开)/;
   var SYS_RE = /(欢迎来到直播间|抖音严禁未成年人直播|谨防网络诈骗|理性消费，如主播|严禁违法违规、低俗色情)/;
 
@@ -70,19 +70,25 @@
   function hookDanmakuCanvas() {
     if (window.__dyCleanCanvasHooked) return;
     window.__dyCleanCanvasHooked = true;
-    var proto = window.CanvasRenderingContext2D && window.CanvasRenderingContext2D.prototype;
-    if (!proto || !proto.fillText) return;
-    ['fillText', 'strokeText'].forEach(function (fn) {
-      var orig = proto[fn];
-      proto[fn] = function (text) {
-        try {
-          if (typeof text === 'string') {
-            if (hitWord(text)) return;
-            if (CFG.gift && GIFT_RE.test(text)) return;
-          }
-        } catch (e) {}
-        return orig.apply(this, arguments);
-      };
+    var protos = [
+      window.CanvasRenderingContext2D && window.CanvasRenderingContext2D.prototype,
+      window.OffscreenCanvasRenderingContext2D && window.OffscreenCanvasRenderingContext2D.prototype
+    ];
+    protos.forEach(function (proto) {
+      if (!proto || !proto.fillText || proto.__dyHooked) return;
+      proto.__dyHooked = true;
+      ['fillText', 'strokeText'].forEach(function (fn) {
+        var orig = proto[fn];
+        proto[fn] = function (text) {
+          try {
+            if (typeof text === 'string') {
+              if (hitWord(text)) return;
+              if (CFG.gift && GIFT_RE.test(text)) return;
+            }
+          } catch (e) {}
+          return orig.apply(this, arguments);
+        };
+      });
     });
   }
   hookDanmakuCanvas();
@@ -120,7 +126,8 @@
     '[class*="LivePlayer_LivingPlayer"]{width:100% !important;height:100% !important;}',
     'video{width:100% !important;height:100% !important;left:0 !important;top:0 !important;object-fit:contain !important;}',
     '[class*="CanvasDanmakuPlugin"]{height:100% !important;top:0 !important;pointer-events:none !important;}',
-    '[class*="DanmakuPlugin"]{pointer-events:none !important;}'
+    '[class*="DanmakuPlugin"]{pointer-events:none !important;}',
+    '[data-dy-hidden]{display:none !important;}'
   ].join('\n');
 
   // 礼物特效（受开关控制）
@@ -192,9 +199,16 @@
     var lists = chat.querySelectorAll('div.webcast-chatroom___list');
     for (var i = 0; i < lists.length; i++) {
       var el = lists[i];
+      var cnt = el.querySelectorAll('.webcast-chatroom___item').length;
+      if (cnt > 2) continue;
       var h = el.getBoundingClientRect().height;
-      if (h <= 0 || h > 48) continue;
-      el.style.setProperty('display', 'none', 'important');
+      if (h > 60) continue;
+      if (el.style.display !== 'none') el.style.setProperty('display', 'none', 'important');
+      var shell = el.parentElement;
+      if (shell && shell !== chat && shell.querySelectorAll('.webcast-chatroom___item').length <= 2 &&
+          shell.getBoundingClientRect().height <= 60) {
+        if (shell.style.display !== 'none') shell.style.setProperty('display', 'none', 'important');
+      }
     }
     var msgs = chat.querySelectorAll('.webcast-chatroom___bottom-message');
     for (var j = 0; j < msgs.length; j++) {
@@ -206,9 +220,11 @@
   }
 
   // 评论区撑满右侧剩余高度
+  var expandedFor = null;
   function expandChat() {
     var chat = document.querySelector('.webcast-chatroom');
-    if (!chat) return;
+    if (!chat || expandedFor === chat) return;
+    expandedFor = chat;
     var e = chat;
     for (var k = 0; k < 6 && e; k++, e = e.parentElement) {
       if (e.style && e.style.display === 'none' && e.contains(chat)) e.style.removeProperty('display');
@@ -227,6 +243,7 @@
   function hideBarStrip() {
     var bar = document.querySelector('[class*="OperatingBarPluginContainer"]');
     if (!bar) return;
+    if (bar.style.display === 'none') return;
     bar.style.setProperty('display', 'none', 'important');
     var wrap = bar.parentElement;
     if (!wrap) return;
@@ -293,8 +310,10 @@
     if (!TOGGLE) return;
     var col = CHAT_HIDDEN ? null : getColumns();
     var w = col ? col.getBoundingClientRect().width : 0;
-    TOGGLE.style.right = (CHAT_HIDDEN ? 8 : w + 4) + 'px';
-    TOGGLE.textContent = CHAT_HIDDEN ? '‹' : '›';
+    var r = (CHAT_HIDDEN ? 8 : w + 4) + 'px';
+    if (TOGGLE.style.right !== r) TOGGLE.style.right = r;
+    var t = CHAT_HIDDEN ? '‹' : '›';
+    if (TOGGLE.textContent !== t) TOGGLE.textContent = t;
   }
 
   function makeToggle() {
@@ -417,10 +436,20 @@
     return !!t && SYS_RE.test(t);
   }
 
+  var HIDDEN = [];
   function markHide(el, why) {
-    if (el.getAttribute(WHAT) === why) return;
-    el.setAttribute(WHAT, why);
-    el.style.setProperty('display', 'none', 'important');
+    el.__dyWhy = why;
+    if (el.getAttribute(WHAT) !== why) el.setAttribute(WHAT, why);
+    if (HIDDEN.indexOf(el) === -1) HIDDEN.push(el);
+    if (HIDDEN.length > 400) HIDDEN = HIDDEN.slice(-400);
+  }
+  // 抖音的虚拟列表会重渲染单条评论，把标记洗掉，这里按名单补回来，比 3 秒整轮重扫顺滑得多
+  function reassert() {
+    for (var i = HIDDEN.length - 1; i >= 0; i--) {
+      var el = HIDDEN[i];
+      if (!el || !el.isConnected) { HIDDEN.splice(i, 1); continue; }
+      if (!el.hasAttribute(WHAT)) el.setAttribute(WHAT, el.__dyWhy || 'x');
+    }
   }
   function restoreAll() {
     var hit = document.querySelectorAll('[' + WHAT + ']');
@@ -428,20 +457,24 @@
       hit[i].style.removeProperty('display');
       hit[i].removeAttribute(WHAT);
     }
+    HIDDEN.length = 0;
   }
 
+  function judgeItem(it) {
+    if (!isChatItem(it)) return;
+    if (it.hasAttribute(WHAT)) return;
+    if (isSysItem(it)) { markHide(it, 'sys'); return; }
+    if (isAdminItem(it)) { markHide(it, 'admin'); return; }
+    if (hitWord(textOf(it))) { markHide(it, 'word'); return; }
+    if (CFG.gift && isGiftItem(it)) { markHide(it, 'gift'); return; }
+    if (CFG.fudai && isFudaiItem(it)) markHide(it, 'fudai');
+  }
   function purge(root) {
-    if (!ENABLED || !root || !root.querySelectorAll) return;
+    if (!ENABLED || !root) return;
+    if (root.nodeType === 1 && isChatItem(root)) judgeItem(root);
+    if (!root.querySelectorAll) return;
     var items = root.querySelectorAll('.webcast-chatroom___item');
-    for (var i = 0; i < items.length; i++) {
-      var it = items[i];
-      if (!isChatItem(it)) continue;
-      if (isSysItem(it)) { markHide(it, 'sys'); continue; }
-      if (isAdminItem(it)) { markHide(it, 'admin'); continue; }
-      if (hitWord(textOf(it))) { markHide(it, 'word'); continue; }
-      if (CFG.gift && isGiftItem(it)) { markHide(it, 'gift'); continue; }
-      if (CFG.fudai && isFudaiItem(it)) markHide(it, 'fudai');
-    }
+    for (var i = 0; i < items.length; i++) judgeItem(items[i]);
   }
 
   // ---------- 右上角齿轮 ----------
@@ -561,24 +594,83 @@
     }, 16);
   }
 
+  // 新插入的评论先是空壳，文字随后才填进来；只按插入那一刻判定会漏，等 4 秒兜底又太慢，
+  // 中途那一段就是肉眼看到的“闪一下”。所以文字一变动就立刻重判这一条。
+  function judgeNode(node) {
+    var el = node && (node.nodeType === 1 ? node : node.parentElement);
+    if (!el || !el.closest) return;
+    var it = el.closest('.webcast-chatroom___item');
+    if (it) judgeItem(it);
+  }
+
+  var RECENT = [];
+  function markRecent(el) {
+    el.__dyT = Date.now();
+    if (RECENT.indexOf(el) === -1) RECENT.push(el);
+    if (RECENT.length > 60) RECENT = RECENT.slice(-60);
+  }
+  function judgeRecent() {
+    var now = Date.now();
+    for (var i = RECENT.length - 1; i >= 0; i--) {
+      var el = RECENT[i];
+      if (!el || !el.isConnected) { RECENT.splice(i, 1); continue; }
+      judgeItem(el);
+      if (now - (el.__dyT || 0) > 2500) RECENT.splice(i, 1);
+    }
+  }
+
+  var PINNED = null, pinAt = 0;
+  function scrollerOf() {
+    var chat = document.querySelector('.webcast-chatroom');
+    if (!chat) return null;
+    var all = chat.querySelectorAll('*');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el.scrollHeight - el.clientHeight < 30) continue;
+      var oy = getComputedStyle(el).overflowY;
+      if (oy === 'auto' || oy === 'scroll') return el;
+    }
+    return null;
+  }
+  function pinBottom() {
+    if (!ENABLED) return;
+    var now = Date.now();
+    if (!PINNED || !PINNED.isConnected || now - pinAt > 2000) { PINNED = scrollerOf(); pinAt = now; }
+    if (!PINNED) return;
+    var max = PINNED.scrollHeight - PINNED.clientHeight;
+    if (max <= 0) return;
+    if (max - PINNED.scrollTop > 200) return;
+    if (Math.abs(PINNED.scrollTop - max) > 1) PINNED.scrollTop = max;
+  }
+  function pinLoop() {
+    requestAnimationFrame(pinLoop);
+    if (!ENABLED || document.hidden) return;
+    pinBottom();
+  }
+
   function observe() {
     var mo = new MutationObserver(function (muts) {
       if (!ENABLED) return;
       var needLayout = false;
       for (var i = 0; i < muts.length; i++) {
-        var added = muts[i].addedNodes;
+        var m = muts[i];
+        if (m.type === 'characterData') { judgeNode(m.target); continue; }
+        var added = m.addedNodes;
         for (var j = 0; j < added.length; j++) {
           var n = added[j];
-          if (n.nodeType !== 1) continue;
-          if (/webcast-chatroom|live-room-audience|OperatingBarPlugin|ShortTouch|GiftTray/.test((n.className || '').toString())) {
-            needLayout = true;
-          }
+          if (n.nodeType !== 1) { judgeNode(n); continue; }
+          var cn = (n.className || '').toString();
+          if (cn.indexOf('webcast-chatroom___item') !== -1) { markRecent(n); purge(n); continue; }
+          if (/webcast-chatroom|live-room-audience|OperatingBarPlugin|ShortTouch|GiftTray/.test(cn)) needLayout = true;
           purge(n);
+          judgeNode(n);
         }
+        judgeNode(m.target);
       }
+      pinBottom();
       if (needLayout) scheduleApply();
     });
-    mo.observe(document.documentElement, { childList: true, subtree: true });
+    mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   }
 
   window.addEventListener('keydown', function (e) {
@@ -603,5 +695,15 @@
     purge(document);
     applyDanmaku();
     hideGiftDom();
-  }, 3000);
+  }, 4000);
+  setInterval(function () {
+    if (!ENABLED || document.hidden) return;
+    reassert();
+  }, 700);
+  setInterval(function () {
+    if (!ENABLED || document.hidden) return;
+    judgeRecent();
+  }, 250);
+  requestAnimationFrame(pinLoop);
+  setInterval(pinBottom, 50);
 })();
