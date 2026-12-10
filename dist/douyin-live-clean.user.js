@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         抖音直播净化·极简版
 // @namespace    https://github.com/feelingmao/douyin-live-clean
-// @version      1.4.9
-// @description  直播画面完整铺满左侧，右侧只留评论区并可用小箭头向右收起；隐藏顶部标题栏、在线观众、礼物飘屏/送礼弹窗、礼物特效、左上角福袋挂件、右下角做任务入口、输入框上方的轮播提示，以及底部那条88px运营栏（它会盖住播放器自己的画质/全屏按钮）。右上角齿轮可切开关：送礼信息、福袋口令、屏蔽礼物特效、显示弹幕、隐藏评论区；齿轮里还能自定义屏蔽词，评论区和弹幕一起过滤。
+// @version      1.5.6
+// @description  直播画面完整铺满左侧，右侧只留评论区并可用小箭头向右收起；隐藏顶部标题栏、在线观众、礼物飘屏/送礼弹窗、礼物特效、左上角福袋挂件、右下角做任务入口、输入框上方的轮播提示，以及底部那条88px运营栏（它会盖住播放器自己的画质/全屏按钮）。右上角齿轮可切开关：送礼信息、福袋口令、屏蔽礼物特效、保留弹幕、隐藏评论区；齿轮里还能自定义屏蔽词过滤评论区（弹幕是 WebGL 整层绘制，无法按词过滤，只能整层隐藏）。
 // @author       feelingmao
 // @license      MIT
 // @homepageURL  https://github.com/feelingmao/douyin-live-clean
@@ -25,7 +25,7 @@
 
   // ---------- 配置 ----------
   var CFG_KEY = 'dyCleanCfg5';
-  var CFG = { gift: true, fudai: false, effect: true, danmaku: true, noChat: false, words: [] };
+  var CFG = { gift: true, fudai: false, effect: true, danmaku: true, noChat: false, keep: false, words: [] };
   try {
     var raw = localStorage.getItem(CFG_KEY);
     if (raw) {
@@ -41,7 +41,7 @@
   } catch (e) {}
   function saveCfg() { try { localStorage.setItem(CFG_KEY, JSON.stringify(CFG)); } catch (e) {} }
 
-  // 自定义屏蔽词：评论区按整条消息文本匹配，弹幕在绘制入口按文字匹配，共用同一份词表
+  // 自定义屏蔽词：只作用于评论区（弹幕是 WebGL 纹理绘制，文字不进 DOM 也不走 fillText，无法逐条过滤）
   var WORDS = [];
   function refreshWords() {
     WORDS = [];
@@ -60,38 +60,10 @@
   }
   refreshWords();
 
-  // 送礼 / 灯牌 / 粉丝团 / 点赞这类文案的统一判定：DOM 消息与 canvas 弹幕共用
+  // 送礼 / 灯牌 / 粉丝团 / 点赞这类文案的统一判定（只用于评论区消息）
   var GIFT_RE = /(送出了|送出|赠送|豪礼|打赏|粉丝团灯牌|点亮粉丝团|加入粉丝团|点亮了|为主播点赞了|抢到了福袋|粉丝团\s*×|×\s*1\s*$)/;
   var FUDAI_RE = /(福袋口令|口令[:：]|口令是|输入口令|领取口令|口令红包|福袋已开)/;
   var SYS_RE = /(欢迎来到直播间|抖音严禁未成年人直播|谨防网络诈骗|理性消费，如主播|严禁违法违规、低俗色情)/;
-
-  // ---------- canvas 弹幕里的礼物文案 ----------
-  // 弹幕是 canvas 逐帧画的，DOM 里没有文字节点，只能从绘制入口拦
-  function hookDanmakuCanvas() {
-    if (window.__dyCleanCanvasHooked) return;
-    window.__dyCleanCanvasHooked = true;
-    var protos = [
-      window.CanvasRenderingContext2D && window.CanvasRenderingContext2D.prototype,
-      window.OffscreenCanvasRenderingContext2D && window.OffscreenCanvasRenderingContext2D.prototype
-    ];
-    protos.forEach(function (proto) {
-      if (!proto || !proto.fillText || proto.__dyHooked) return;
-      proto.__dyHooked = true;
-      ['fillText', 'strokeText'].forEach(function (fn) {
-        var orig = proto[fn];
-        proto[fn] = function (text) {
-          try {
-            if (typeof text === 'string') {
-              if (hitWord(text)) return;
-              if (CFG.gift && GIFT_RE.test(text)) return;
-            }
-          } catch (e) {}
-          return orig.apply(this, arguments);
-        };
-      });
-    });
-  }
-  hookDanmakuCanvas();
 
   // ---------- 结构样式（始终生效） ----------
   var BASE_CSS = [
@@ -127,7 +99,9 @@
     'video{width:100% !important;height:100% !important;left:0 !important;top:0 !important;object-fit:contain !important;}',
     '[class*="CanvasDanmakuPlugin"]{height:100% !important;top:0 !important;pointer-events:none !important;}',
     '[class*="DanmakuPlugin"]{pointer-events:none !important;}',
-    '[data-dy-hidden]{display:none !important;}'
+    'body.dy-nodm canvas[data-dy-danmaku="1"]{opacity:0 !important;pointer-events:none !important;}',
+    '[data-dy-hidden]{display:none !important;}',
+    'body.dy-keep [data-dy-hidden]{display:block !important;visibility:hidden !important;pointer-events:none !important;}'
   ].join('\n');
 
   // 礼物特效（受开关控制）
@@ -153,7 +127,13 @@
       el.disabled = false;
     }
   }
+  function syncKeep() {
+    if (!document.body) return;
+    document.body.classList.toggle('dy-keep', !!CFG.keep);
+    document.body.classList.toggle('dy-nodm', !CFG.danmaku);
+  }
   function injectStyle() {
+    syncKeep();
     toggleStyle(STYLE_ID, BASE_CSS, true);
     toggleStyle(EFFECT_ID, EFFECT_CSS, CFG.effect);
   }
@@ -254,23 +234,34 @@
   }
 
   // 弹幕层：整块 canvas，只能整层开关
-  function applyDanmaku() {
-    var v = document.querySelector('video');
-    if (!v) return;
-    var vr = v.getBoundingClientRect();
+  function danmakuCanvases() {
+    var out = [];
     var cs = document.querySelectorAll('canvas');
+    var v = document.querySelector('video');
+    var vr = v ? v.getBoundingClientRect() : null;
     for (var i = 0; i < cs.length; i++) {
       var c = cs[i];
-      if (c.getAttribute('data-dy-danmaku') === '1') continue;
+      if (c.closest && c.closest('.webcast-chatroom')) continue;
       var r = c.getBoundingClientRect();
-      if (r.width > 100 && Math.abs(r.width - vr.width) < 8 && Math.abs(r.height - vr.height) < 8) {
-        c.setAttribute('data-dy-danmaku', '1');
+      if (r.width < 300 || r.height < 200) continue;
+      var tagged = false;
+      var n = c;
+      for (var d = 0; d < 6 && n; d++, n = n.parentElement) {
+        if (/Danmaku/i.test((n.className || '').toString())) { tagged = true; break; }
       }
+      if (!tagged && vr && r.width >= vr.width - 2 && r.height >= vr.height - 2) tagged = true;
+      if (tagged) out.push(c);
     }
-    var list = document.querySelectorAll('canvas[data-dy-danmaku="1"]');
+    return out;
+  }
+
+  function applyDanmaku() {
+    var list = danmakuCanvases();
     for (var j = 0; j < list.length; j++) {
-      if (CFG.danmaku) list[j].style.removeProperty('display');
-      else list[j].style.setProperty('display', 'none', 'important');
+      var c = list[j];
+      c.setAttribute('data-dy-danmaku', '1');
+      if (CFG.danmaku) { c.style.removeProperty('opacity'); c.style.removeProperty('pointer-events'); }
+      else { c.style.setProperty('opacity', '0', 'important'); c.style.setProperty('pointer-events', 'none', 'important'); }
     }
   }
 
@@ -501,7 +492,8 @@
       { key: 'fudai', label: '屏蔽福袋口令' },
       { key: 'effect', label: '屏蔽礼物特效' },
       { key: 'danmaku', label: '保留弹幕' },
-      { key: 'noChat', label: '隐藏评论区' }
+      { key: 'noChat', label: '隐藏评论区' },
+      { key: 'keep', label: '屏蔽后保留空位(不跳)' }
     ];
     rows.forEach(function (r) {
       var lab = document.createElement('label');
@@ -513,7 +505,7 @@
       cb.addEventListener('change', function () {
         CFG[r.key] = cb.checked;
         saveCfg();
-        if (r.key === 'effect') injectStyle();
+        if (r.key === 'effect' || r.key === 'keep') { injectStyle(); purge(document); }
         else if (r.key === 'danmaku') applyDanmaku();
         else if (r.key === 'noChat') applyNoChat();
         else { restoreAll(); purge(document); }
@@ -527,7 +519,7 @@
     var wrap = document.createElement('div');
     wrap.style.cssText = 'margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.12)';
     var tip = document.createElement('div');
-    tip.textContent = '屏蔽词（逗号或换行分隔）';
+    tip.textContent = '屏蔽词（逗号或换行分隔，只过滤评论区）';
     tip.style.cssText = 'font-size:11px;opacity:.7;margin-bottom:4px';
     var ta = document.createElement('textarea');
     ta.value = CFG.words.join('\n');
@@ -573,6 +565,7 @@
     hideBarStrip();
     hideChatTicker();
     expandChat();
+    bindPinEvents();
     makeToggle();
     placeToggle();
     makePanel();
@@ -619,28 +612,69 @@
     }
   }
 
-  var PINNED = null, pinAt = 0;
+  var PINNED = null, USER_AWAY = false, lastUserAct = 0, selfTop = -1;
+
+  // 从最后一条评论往上找它真正的滚动祖先，比在全文档里扫「谁 overflow 是 auto」准
   function scrollerOf() {
-    var chat = document.querySelector('.webcast-chatroom');
-    if (!chat) return null;
-    var all = chat.querySelectorAll('*');
-    for (var i = 0; i < all.length; i++) {
-      var el = all[i];
-      if (el.scrollHeight - el.clientHeight < 30) continue;
-      var oy = getComputedStyle(el).overflowY;
-      if (oy === 'auto' || oy === 'scroll') return el;
+    var items = document.querySelectorAll('.webcast-chatroom___item');
+    var n = items.length ? items[items.length - 1].parentElement : null;
+    for (var i = 0; i < 10 && n; i++, n = n.parentElement) {
+      if (n.scrollHeight - n.clientHeight < 10) continue;
+      var oy = getComputedStyle(n).overflowY;
+      if (oy === 'auto' || oy === 'scroll') { harden(n); return n; }
     }
     return null;
   }
+
+  function harden(n) {
+    n.style.setProperty('scroll-behavior', 'auto', 'important');
+    n.style.setProperty('overflow-anchor', 'none', 'important');
+    n.style.setProperty('scroll-snap-type', 'none', 'important');
+  }
+
+  function snap(s) {
+    var max = s.scrollHeight - s.clientHeight;
+    if (max < 0) return;
+    if (s.scrollTop !== max) s.scrollTop = max;
+    selfTop = s.scrollTop;
+  }
+
   function pinBottom() {
-    if (!ENABLED) return;
-    var now = Date.now();
-    if (!PINNED || !PINNED.isConnected || now - pinAt > 2000) { PINNED = scrollerOf(); pinAt = now; }
-    if (!PINNED) return;
-    var max = PINNED.scrollHeight - PINNED.clientHeight;
-    if (max <= 0) return;
-    if (max - PINNED.scrollTop > 200) return;
-    if (Math.abs(PINNED.scrollTop - max) > 1) PINNED.scrollTop = max;
+    if (!ENABLED || document.hidden) return;
+    if (!PINNED || !PINNED.isConnected) PINNED = scrollerOf();
+    var s = PINNED;
+    if (!s) return;
+    if (USER_AWAY && Date.now() - lastUserAct > 4000) USER_AWAY = false;
+    if (USER_AWAY) return;
+    snap(s);
+  }
+
+  // 抖音自己挪的滚动条（删旧条、插新条、虚拟列表重排）一律按回底部；
+  // 只有用户自己往上翻/拖滚动条，才允许列表停在半路，松手 4 秒后恢复跟随
+  function onChatScroll() {
+    var s = PINNED;
+    if (!s || !ENABLED) return;
+    if (Math.abs(s.scrollTop - selfTop) <= 2) return;
+    if (s.scrollTop < selfTop - 2) {
+      if (!USER_AWAY) snap(s);
+      return;
+    }
+    selfTop = s.scrollTop;
+  }
+
+  function bindPinEvents() {
+    if (!PINNED || !PINNED.isConnected) PINNED = scrollerOf();
+    var s = PINNED;
+    if (!s || s.__dyPinBound) return;
+    s.__dyPinBound = true;
+    s.addEventListener('scroll', onChatScroll, { passive: true });
+    s.addEventListener('wheel', function (e) {
+      lastUserAct = Date.now();
+      if (e.deltaY < 0) USER_AWAY = true;
+    }, { passive: true });
+    s.addEventListener('mousedown', function () { lastUserAct = Date.now(); USER_AWAY = true; }, { passive: true });
+    s.addEventListener('touchstart', function () { lastUserAct = Date.now(); USER_AWAY = true; }, { passive: true });
+    snap(s);
   }
   function pinLoop() {
     requestAnimationFrame(pinLoop);
@@ -705,5 +739,5 @@
     judgeRecent();
   }, 250);
   requestAnimationFrame(pinLoop);
-  setInterval(pinBottom, 50);
+  setInterval(pinBottom, 200);
 })();
